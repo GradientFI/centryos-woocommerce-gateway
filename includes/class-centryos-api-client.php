@@ -120,8 +120,23 @@ class CentryOS_API_Client {
     }
     
     /**
+     * Session token of the last link create_payment_link() made ('' if none). The Poket pop-up
+     * opens the session by this token rather than by URL.
+     *
+     * @var string
+     */
+    private $last_payment_link_token = '';
+
+    /**
+     * @return string
+     */
+    public function get_last_payment_link_token() {
+        return $this->last_payment_link_token;
+    }
+
+    /**
      * Create payment link
-     * 
+     *
      * @param array $payload Payment data
      * @return string|WP_Error Payment URL or error
      */
@@ -164,6 +179,9 @@ class CentryOS_API_Client {
         ]);
 
         if (isset($data['data']['url'])) {
+            $this->last_payment_link_token = isset($data['data']['application']['token'])
+                ? (string) $data['data']['application']['token']
+                : '';
             return $data['data']['url'];
         }
 

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Pop-up checkout with Poket.** Add your **Publishable Key** (CentryOS dashboard → Developer → API Key) and choose Checkout Mode **Embedded**: when the customer places the order, Poket opens in a pop-up on your checkout page — no redirect, no separate order page. Poket loads in the background while they fill in the form, so it appears at once. Works with the classic and the Blocks checkout. After payment the customer goes to the order-received page once the webhook has marked the order paid; if they close it without paying, the checkout is ready to try again; if Poket can't load, they are sent to the hosted payment page instead. Subscription orders keep using the redirect. Without a publishable key, Embedded mode works as before. Requires your store's domain under Developer → Whitelist. The Poket SDK (`assets/js/poket.js`) ships with the plugin.
+
 ### Fixed
 - Customers who leave checkout without paying no longer see a "Thank you" message on the order-received page. If the order is still unpaid, the page now says the payment has not been received and shows a **Pay now** button that returns them to payment.
 - Stock is no longer reduced when the customer is sent to CentryOS checkout. WooCommerce now reduces it when the payment completes, so abandoned checkouts no longer hold stock.

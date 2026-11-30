@@ -65,6 +65,23 @@ define('CENTRYOS_WEBHOOK_SECRET', 'your-webhook-secret');
 - ✅ Not visible in WordPress admin
 - ✅ Easier credential rotation
 
+### Pop-up checkout (Poket)
+
+Keep the customer on your checkout page: placing the order opens Poket in a pop-up.
+
+1. In the CentryOS dashboard, copy your **Publishable Key** (Developer → API Key) and add your
+   store's domain under **Developer → Whitelist** (`www.` and other subdomains are separate
+   entries).
+2. In the gateway settings, paste the **Publishable Key** and set **Checkout Mode** to
+   **Embedded**.
+
+The publishable key is safe in your pages; your API secret stays on the server. Orders are still
+completed by the webhook. Subscription orders use the redirect. If the pop-up can't load (for
+example, the domain isn't whitelisted), the customer is sent to the hosted payment page.
+
+The Poket SDK ships in `assets/js/poket.js`. To update it: in `centryos-widget`, run
+`pnpm --filter @centryos/poket-js build:release` and copy `packages/poket-js/dist/poket.js` here.
+
 ## Webhook Setup
 
 Configure this webhook URL in your CentryOS dashboard:

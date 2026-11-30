@@ -11,7 +11,14 @@ if (!defined('ABSPATH')) {
 }
 
 class CentryOS_Gateway extends WC_Payment_Gateway {
-    
+
+    /**
+     * Publishable key (pk_live_… / pk_test_…) for the Poket pop-up. Public by design.
+     *
+     * @var string
+     */
+    public $publishable_key = '';
+
     /**
      * Constructor
      */
@@ -40,8 +47,10 @@ class CentryOS_Gateway extends WC_Payment_Gateway {
         $this->color_disabled = $this->get_option('color_disabled', '#E9D5FF');
         $this->color_pale = $this->get_option('color_pale', '#F3E8FF');
         $this->checkout_mode = $this->get_option('checkout_mode', 'redirect');
+        $this->publishable_key = trim((string) $this->get_option('publishable_key', ''));
 
         add_action('woocommerce_update_options_payment_gateways_' . $this->id, [$this, 'process_admin_options']);
+        add_action('wp_enqueue_scripts', [$this, 'enqueue_popup_scripts']);
         add_action('woocommerce_thankyou_' . $this->id, [$this, 'thankyou_page']);
         add_action('woocommerce_receipt_' . $this->id, [$this, 'receipt_page']);
         add_action('wp_ajax_centryos_check_order_status', [$this, 'ajax_check_order_status']);
@@ -84,6 +93,13 @@ class CentryOS_Gateway extends WC_Payment_Gateway {
               'type'  => 'text',
               'default' => ''
           ],
+          'publishable_key' => [
+              'title' => 'Publishable Key',
+              'type'  => 'text',
+              'default' => '',
+              'placeholder' => 'pk_live_… or pk_test_…',
+              'description' => 'From your CentryOS dashboard (Developer → API Key). Safe to show in your store\'s pages. With Checkout Mode "Embedded", it opens checkout in a pop-up right on your checkout page. Add your store\'s domain under Developer → Whitelist.',
+          ],
           'api_url' => [
               'title' => 'API Environment',
               'type'  => 'select',
@@ -99,10 +115,10 @@ class CentryOS_Gateway extends WC_Payment_Gateway {
               'type'  => 'select',
               'options' => [
                   'redirect' => 'Redirect to CentryOS (default)',
-                  'embedded' => 'Embedded on order page',
+                  'embedded' => 'Embedded (keep the buyer on your site)',
               ],
               'default' => 'redirect',
-              'description' => 'Embedded keeps the buyer on your site inside an iframe. Requires CentryOS framing to be enabled for your domain.',
+              'description' => 'Embedded keeps the buyer on your site. With a Publishable Key, checkout opens in a pop-up when they place the order; without one, it shows on the order page. Subscription orders always use the redirect.',
           ],
           'customer_pays' => [
               'title' => 'Customer Pays',
@@ -238,9 +254,17 @@ class CentryOS_Gateway extends WC_Payment_Gateway {
      */
     public function process_payment($order_id) {
         $order = wc_get_order($order_id);
-        
+
         $api_client = new CentryOS_API_Client($this->client_id, $this->secret, $this->api_url);
         $payload = $this->build_payload($order);
+
+        // Poket pop-up: a short-lived, single-use session opened on the checkout page itself.
+        // Subscriptions keep the hosted page: embed sessions are one-time payments only.
+        $use_popup = $this->popup_enabled() && empty($payload['recurringCharge']);
+        if ($use_popup) {
+            $payload['embed'] = true;
+        }
+
         $payment_url = $api_client->create_payment_link($payload);
         
         if (is_wp_error($payment_url)) {
@@ -253,6 +277,28 @@ class CentryOS_Gateway extends WC_Payment_Gateway {
          
         // Add customer information as query strings
         $payment_url = $this->add_customer_query_strings($payment_url, $order);
+
+        $session_token = $use_popup ? $api_client->get_last_payment_link_token() : '';
+        if ($use_popup && $session_token !== '') {
+            // Stay on the checkout page: WooCommerce (classic and Blocks) follows a `#…` redirect
+            // without leaving it, and assets/js/centryos-poket-checkout.js opens the pop-up. The
+            // webhook handler completes the order, as in every other mode.
+            $order->update_status('pending', __('Awaiting payment via the CentryOS pop-up checkout', 'centryos-payment-gateway-for-woocommerce'));
+            $order->update_meta_data('_centryos_payment_url', $payment_url);
+            $order->save();
+
+            return [
+                'result'   => 'success',
+                'redirect' => '#centryos-poket=' . $this->encode_popup_handoff([
+                    's' => $session_token,
+                    'o' => $order->get_id(),
+                    'n' => wp_create_nonce('centryos_check_order_status_' . $order->get_id()),
+                    'r' => $this->get_return_url($order),
+                    // If the pop-up can't load, the buyer pays on the hosted page instead.
+                    'p' => $payment_url,
+                ]),
+            ];
+        }
 
         if ($this->checkout_mode === 'embedded') {
             // Force 'pending' so WC_Order::needs_payment() stays true and the
@@ -276,6 +322,63 @@ class CentryOS_Gateway extends WC_Payment_Gateway {
         ];
     }
     
+    /**
+     * Whether "Place order" opens the Poket pop-up: Embedded mode plus a valid publishable key.
+     *
+     * @return bool
+     */
+    public function popup_enabled() {
+        return $this->checkout_mode === 'embedded'
+            && (bool) preg_match('/^pk_(live|test)_[0-9A-Za-z]{32}$/', $this->publishable_key);
+    }
+
+    /**
+     * The pop-up hand-off carried in the `#centryos-poket=` redirect: base64url-encoded JSON.
+     *
+     * @param array $data
+     * @return string
+     */
+    private function encode_popup_handoff(array $data) {
+        return rtrim(strtr(base64_encode(wp_json_encode($data)), '+/', '-_'), '=');
+    }
+
+    /**
+     * Load the Poket SDK and the pop-up script on the checkout page, so Poket is ready before the
+     * buyer places the order. Nothing loads anywhere else, or when the pop-up is off.
+     */
+    public function enqueue_popup_scripts() {
+        if (!$this->popup_enabled() || 'yes' !== $this->enabled) {
+            return;
+        }
+        if (!function_exists('is_checkout') || !is_checkout() || is_wc_endpoint_url('order-received')) {
+            return;
+        }
+
+        // The SDK ships with the plugin (assets/js/poket.js, @centryos/poket-js) so stores don't
+        // depend on a third-party script host.
+        wp_enqueue_script(
+            'centryos-poket-sdk',
+            CENTRYOS_GATEWAY_PLUGIN_URL . 'assets/js/poket.js',
+            [],
+            CENTRYOS_GATEWAY_VERSION,
+            true
+        );
+        wp_enqueue_script(
+            'centryos-poket-checkout',
+            CENTRYOS_GATEWAY_PLUGIN_URL . 'assets/js/centryos-poket-checkout.js',
+            ['centryos-poket-sdk'],
+            CENTRYOS_GATEWAY_VERSION,
+            true
+        );
+        wp_localize_script('centryos-poket-checkout', 'CentryOSPoket', [
+            'publishableKey' => $this->publishable_key,
+            'statusEndpoint' => admin_url('admin-ajax.php'),
+            'pollIntervalMs' => 1500,
+            'maxWaitMs'      => 15000,
+            'confirmingText' => __('Confirming your payment…', 'centryos-payment-gateway-for-woocommerce'),
+        ]);
+    }
+
     /**
      * Build payment payload
      * Do not change the payload structure
