@@ -51,6 +51,9 @@ class CentryOS_Gateway extends WC_Payment_Gateway {
 
         add_action('woocommerce_update_options_payment_gateways_' . $this->id, [$this, 'process_admin_options']);
         add_action('wp_enqueue_scripts', [$this, 'enqueue_popup_scripts']);
+        // Classic checkout: set the "Place order" text just before the payment methods render,
+        // so the labels are fetched on checkout pages only.
+        add_action('woocommerce_review_order_before_payment', [$this, 'apply_entry_button_label']);
         add_action('woocommerce_thankyou_' . $this->id, [$this, 'thankyou_page']);
         add_action('woocommerce_receipt_' . $this->id, [$this, 'receipt_page']);
         add_action('wp_ajax_centryos_check_order_status', [$this, 'ajax_check_order_status']);
@@ -327,6 +330,79 @@ class CentryOS_Gateway extends WC_Payment_Gateway {
      *
      * @return bool
      */
+    /**
+     * The "Place order" text in pop-up mode: the entry-button label set on the CentryOS
+     * dashboard, in the store's language, else the merchant's English label. Null when none is
+     * set (WooCommerce's own text stays). Cached for ten minutes.
+     *
+     * @return string|null
+     */
+    public function entry_button_label() {
+        if ( ! $this->popup_enabled() ) {
+            return null;
+        }
+        $cache_key = 'centryos_btn_labels_' . md5( $this->publishable_key . '|' . $this->api_url );
+        $labels = get_transient( $cache_key );
+        if ( ! is_array( $labels ) ) {
+            $labels = CentryOS_API_Client::get_button_labels( $this->publishable_key, $this->api_url );
+            // An empty answer is cached briefly, so a store without labels doesn't ask every time.
+            set_transient( $cache_key, $labels, $labels ? 10 * MINUTE_IN_SECONDS : 2 * MINUTE_IN_SECONDS );
+        }
+        $locale = function_exists( 'determine_locale' ) ? determine_locale() : get_locale();
+        return self::pick_button_label( $labels, [ str_replace( '_', '-', (string) $locale ) ] );
+    }
+
+    /**
+     * Pick a label for the given languages, most preferred first: the exact tag (fr-CA), then
+     * the plain language (fr for fr-FR), then a regional label in that language, then English.
+     * Same rule as the JavaScript SDK's pickButtonLabel().
+     *
+     * @param array<string,string> $labels
+     * @param string[]             $languages
+     * @return string|null
+     */
+    public static function pick_button_label( $labels, $languages ) {
+        $by_tag = [];
+        foreach ( (array) $labels as $tag => $text ) {
+            if ( is_string( $text ) && '' !== trim( $text ) ) {
+                $by_tag[ strtolower( (string) $tag ) ] = trim( $text );
+            }
+        }
+        if ( ! $by_tag ) {
+            return null;
+        }
+        foreach ( $languages as $language ) {
+            $tag = strtolower( (string) $language );
+            if ( '' === $tag ) {
+                continue;
+            }
+            $base = explode( '-', $tag )[0];
+            if ( isset( $by_tag[ $tag ] ) ) {
+                return $by_tag[ $tag ];
+            }
+            if ( isset( $by_tag[ $base ] ) ) {
+                return $by_tag[ $base ];
+            }
+            foreach ( $by_tag as $t => $text ) {
+                if ( explode( '-', $t )[0] === $base ) {
+                    return $text;
+                }
+            }
+        }
+        return isset( $by_tag['en'] ) ? $by_tag['en'] : null;
+    }
+
+    /**
+     * woocommerce_review_order_before_payment: use the dashboard label for "Place order" when
+     * CentryOS is the chosen method (WooCommerce swaps the button text per method).
+     */
+    public function apply_entry_button_label() {
+        $label = $this->entry_button_label();
+        if ( null !== $label ) {
+            $this->order_button_text = $label;
+        }
+    }
+
     public function popup_enabled() {
         return $this->checkout_mode === 'embedded'
             && (bool) preg_match('/^pk_(live|test)_[0-9A-Za-z]{32}$/', $this->publishable_key);

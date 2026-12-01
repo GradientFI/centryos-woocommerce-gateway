@@ -59,6 +59,39 @@ class CentryOS_API_Client {
     }
     
     /**
+     * The entry-button labels the merchant set on the CentryOS dashboard (Branding → Copy), by
+     * publishable key: [ 'en' => 'Pay with Acme', 'fr-CA' => '…' ]. Public data, so no secret is
+     * sent. Never throws: any failure is an empty array and the button keeps its own text.
+     *
+     * @param string $publishable_key pk_live_… or pk_test_…
+     * @param string $environment     staging or production
+     * @return array<string,string>
+     */
+    public static function get_button_labels( $publishable_key, $environment ) {
+        $environment = in_array( $environment, [ 'staging', 'production' ], true ) ? $environment : 'staging';
+        $url = add_query_arg(
+            'publishableKey',
+            rawurlencode( $publishable_key ),
+            self::$api_base_urls[ $environment ]['liquidity'] . '/v1/embed/button-labels'
+        );
+        $response = wp_remote_get( $url, [ 'timeout' => 3 ] );
+        if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) ) {
+            return [];
+        }
+        $body = json_decode( wp_remote_retrieve_body( $response ), true );
+        if ( ! is_array( $body ) || ! isset( $body['labels'] ) || ! is_array( $body['labels'] ) ) {
+            return [];
+        }
+        $labels = [];
+        foreach ( $body['labels'] as $tag => $text ) {
+            if ( is_string( $tag ) && is_string( $text ) && '' !== trim( $text ) ) {
+                $labels[ $tag ] = trim( $text );
+            }
+        }
+        return $labels;
+    }
+
+    /**
      * Get full JWT endpoint URL
      */
     private function get_jwt_endpoint() {

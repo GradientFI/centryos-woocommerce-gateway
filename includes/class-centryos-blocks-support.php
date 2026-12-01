@@ -61,6 +61,8 @@ class CentryOS_Blocks_Support extends AbstractPaymentMethodType {
             'title' => $this->gateway ? $this->gateway->title : __('Pay with CentryOS', 'centryos-payment-gateway-for-woocommerce'),
             'description' => $this->gateway ? $this->gateway->description : '',
             'supports' => $this->gateway ? $this->gateway->supports : ['products'],
+            // Pop-up mode: the "Place order" text set on the CentryOS dashboard, if any.
+            'placeOrderButtonLabel' => $this->gateway ? $this->gateway->entry_button_label() : null,
         ];
     }
 }

@@ -79,6 +79,10 @@ The publishable key is safe in your pages; your API secret stays on the server. 
 completed by the webhook. Subscription orders use the redirect. If the pop-up can't load (for
 example, the domain isn't whitelisted), the customer is sent to the hosted payment page.
 
+The **Place order** button shows the text you set in the CentryOS dashboard under **Settings →
+Poket integrations → Branding → Copy**, in your store's language (falling back to your English
+label). With none set, WooCommerce's own text stays. Changes show within ten minutes.
+
 The Poket SDK ships in `assets/js/poket.js`. To update it: in `centryos-widget`, run
 `pnpm --filter @centryos/poket-js build:release` and copy `packages/poket-js/dist/poket.js` here.
 

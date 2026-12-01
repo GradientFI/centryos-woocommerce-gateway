@@ -32,6 +32,10 @@ const CentryOSPaymentMethod = {
     content: createElement(Content, null),
     edit: createElement(Content, null),
     canMakePayment: () => true,
+    // The label set on the CentryOS dashboard (pop-up mode); WooCommerce's own text otherwise.
+    placeOrderButtonLabel: settings.placeOrderButtonLabel
+        ? decodeEntities(settings.placeOrderButtonLabel)
+        : undefined,
     ariaLabel: decodeEntities(settings.title || 'Pay with CentryOS'),
     supports: {
         features: settings.supports || ['products']
